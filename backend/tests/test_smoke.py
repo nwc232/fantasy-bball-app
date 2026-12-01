@@ -175,3 +175,23 @@ def test_only_two_systems_offered_and_cat_order():
     assert m["default_system"] == "durant_h2h"
     j = c.get("/api/rankings?split=prev").json()
     assert j["cats"] == ["fg", "ft", "fg3m", "pts", "reb", "ast", "stl", "blk", "tov"]
+
+
+def test_whatif_reranks_a_player_and_ranks_custom_lines():
+    key = c.post("/api/league/demo").json()["key"]
+    r = c.get(f"/api/rankings?league={key}").json()
+    p = next(x for x in r["players"] if x["rank"] > 30)
+    line = c.get(f"/api/player/{p['id']}?league={key}").json()["snapshot"]["line"]
+    assert line["fg3a"] is not None
+    same = c.post("/api/whatif", json={"player_id": p["id"], "league": key, "stats": line}).json()
+    assert same["before"]["rank"] == same["after"]["rank"] == p["rank"]
+    # hit two more threes a game (two more FG, six more points): he should climb
+    up = {**line, "fg3m": line["fg3m"] + 2, "fgm": line["fgm"] + 2, "pts": line["pts"] + 6,
+          "fg3a": line["fg3a"] + 2, "fga": line["fga"] + 2}
+    w = c.post("/api/whatif", json={"player_id": p["id"], "league": key, "stats": up}).json()
+    assert w["after"]["rank"] < w["before"]["rank"] and any(n["me"] for n in w["near"])
+    # a made-up player with the same line lands at about the same spot
+    cu = c.post("/api/whatif", json={"league": key, "stats": line}).json()
+    assert cu["before"] is None and abs(cu["after"]["rank"] - p["rank"]) <= 3
+    bad = c.post("/api/whatif", json={"league": key, "stats": {**line, "fg3m": line["fgm"] + 1}})
+    assert bad.status_code == 400

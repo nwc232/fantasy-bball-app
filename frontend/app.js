@@ -143,6 +143,7 @@ async function init() {
     $("#advBtn").textContent = open ? "Model settings ▾" : "Model settings ▴";
   });
   $("#split").addEventListener("change", () => { store.set("split", $("#split").value); refreshAll(); });
+  $("#customLine").addEventListener("click", openCustomLine);
   ["#search", "#ownerFilter", "#minGp", "#showValues"].forEach((s) =>
     $(s).addEventListener("input", () => { S.show = 200; renderRankings(); }));
   S.pos = new Set();
@@ -420,7 +421,8 @@ async function openPlayer(pid) {
       <div class="big">#${sn.rank}</div>
       <div><b>${esc(sysLabel)}</b> rank · value ${sn.value.toFixed(2)} <span class="meta">(${esc(S.meta.splits[d.split] || d.split)} stats${sn.dropped ? ` · Minus 1 drops ${sn.dropped}` : ""})</span><br>
         ${catStrip(sn.v, d.cats)}</div>
-    </div>` : `<p class="meta">No stats in the selected window.</p>`}
+    </div>
+    <div id="pcWhatIf"><button class="ghost small" id="pcWhatIfBtn">What if his stats were different? Adjust them →</button></div>` : `<p class="meta">No stats in the selected window.</p>`}
     ${d.build ? `<div class="callout">For ${esc(d.build.team)}'s build (${d.build.punts.length ? "punt " + d.build.punts.map((c) => LABEL[c]).join(" + ") : "no punts"}):
       <b>#${d.build.build_rank}</b> vs #${d.build.std_rank} normally
       ${d.build.build_rank < d.build.std_rank - 5 ? '<span class="up">· fits your build</span>' : d.build.build_rank > d.build.std_rank + 5 ? '<span class="down">· doesn\'t fit your build</span>' : ""}</div>` : ""}
@@ -437,7 +439,114 @@ async function openPlayer(pid) {
 
     <p style="margin-top:18px"><button class="ghost small" id="pcWhy">Compare how each ranking system ranks him →</button></p>`;
   $("#pcWhy").addEventListener("click", () => { $("#explain").classList.remove("wide-drawer"); openExplain(pid); });
+  $("#pcWhatIfBtn") && $("#pcWhatIfBtn").addEventListener("click", () =>
+    whatIf($("#pcWhatIf"), { pid, name: d.name, line: sn.line, rank: sn.rank, v: sn.v, cats: d.cats }));
   if (d.espn_extras) loadEspnExtras(pid);
+}
+
+/* ---------- what-if stat editor ---------- */
+// A typical top-100 line, used as the starting point for a made-up player.
+const CUSTOM_TEMPLATE = { fgm: 6.0, fga: 13.0, fg3m: 1.8, fg3a: 5.0, ftm: 2.5, fta: 3.1,
+  pts: 16.3, reb: 5.0, ast: 3.5, stl: 1.0, blk: 0.5, tov: 2.0 };
+
+function openCustomLine() {
+  $("#explain").classList.remove("hidden");
+  $("#explain").classList.add("wide-drawer");
+  $("#exBody").innerHTML = `<div class="pc-head"><div><h2>Custom stat line</h2>
+    <div class="meta">Type in any per-game line to see where it would rank (${esc($("#system").selectedOptions[0].textContent)}, a full season of games).</div></div></div>
+    <div id="pcWhatIf"></div>`;
+  whatIf($("#pcWhatIf"), { pid: null, name: "This line", line: { ...CUSTOM_TEMPLATE }, cats: S.league ? S.league.cats : S.meta.cats || null });
+}
+
+// Editor: shooting as made / attempted / %, plus the counting stats. Every change re-ranks.
+function whatIf(box, o) {
+  const base = { ...o.line };
+  let st = { ...o.line };
+  const opt = { link3: true, syncPts: true };
+  const PAIRS = [["FG", "fgm", "fga"], ["3PT", "fg3m", "fg3a"], ["FT", "ftm", "fta"]];
+  const COUNT = ["pts", "reb", "ast", "stl", "blk", "tov"];
+  const f1 = (x) => x == null ? "" : (Math.round(x * 10) / 10).toString();
+  const pctOf = (m, a) => (a ? (100 * m) / a : null);
+  let timer = null, seq = 0;
+
+  box.innerHTML = `<div class="whatif">
+    <div class="wi-head"><h3>What if… <span class="hint">· per game. Change makes, attempts or the percentage</span></h3>
+      <button class="ghost small" id="wiReset">Reset</button></div>
+    <div class="wi-grid">
+      <table class="wi-shoot"><thead><tr><th></th><th>Made</th><th>Att</th><th>%</th><th class="meta">was</th></tr></thead><tbody>
+        ${PAIRS.map(([lbl, m, a]) => `<tr><th class="l">${lbl}</th>
+          <td><input type="number" step="0.1" min="0" data-k="${m}"></td>
+          <td><input type="number" step="0.1" min="0" data-k="${a}" ${st[a] == null ? 'placeholder="?"' : ""}></td>
+          <td><input type="number" step="0.1" min="0" max="100" data-pct="${m}"></td>
+          <td class="meta">${base[a] != null ? `${f1(base[m])}/${f1(base[a])} · ${f1(pctOf(base[m], base[a]))}%` : `${f1(base[m])} made`}</td></tr>`).join("")}
+      </tbody></table>
+      <div class="wi-count">${COUNT.map((k) => `<label><span>${LABEL[k]}</span><input type="number" step="0.1" min="0" data-k="${k}"><span class="meta">was ${f1(base[k])}</span></label>`).join("")}</div>
+    </div>
+    <div class="wi-opts">
+      <label class="inline" title="A made three is also a made field goal, and a three-point attempt is also a field goal attempt."><input type="checkbox" id="wiLink3" checked> Threes count toward FG made/attempted</label>
+      <label class="inline" title="More makes add points: +2 for a field goal, +1 more for a three, +1 for a free throw."><input type="checkbox" id="wiPts" checked> Update points from makes</label>
+    </div>
+    <div id="wiOut" class="wi-out"><p class="meta">Change a number to see the new rank.</p></div>
+  </div>`;
+
+  const inputs = [...box.querySelectorAll("input[data-k], input[data-pct]")];
+  const paint = (skip) => inputs.forEach((el) => {
+    if (el === skip) return;
+    if (el.dataset.k) el.value = f1(st[el.dataset.k]);
+    else {
+      const [, m, a] = PAIRS.find((p) => p[1] === el.dataset.pct);
+      const p = pctOf(st[m], st[a]);
+      el.value = p == null ? "" : p.toFixed(1);
+      el.disabled = !st[a];
+    }
+  });
+  // apply a change to makes and keep linked numbers consistent
+  const addMakes = (k, d) => {
+    if (k === "fgm") { st.fgm += d; if (opt.syncPts) st.pts += 2 * d; }
+    if (k === "fg3m") { st.fg3m += d; if (opt.link3) st.fgm += d; if (opt.syncPts) st.pts += opt.link3 ? 3 * d : d; }
+    if (k === "ftm") { st.ftm += d; if (opt.syncPts) st.pts += d; }
+  };
+  inputs.forEach((el) => el.addEventListener("input", () => {
+    const x = parseFloat(el.value);
+    if (!Number.isFinite(x)) return;
+    if (el.dataset.pct) {
+      const [, m, a] = PAIRS.find((p) => p[1] === el.dataset.pct);
+      addMakes(m, (Math.max(0, Math.min(100, x)) / 100) * st[a] - st[m]);
+    } else {
+      const k = el.dataset.k;
+      const old = st[k] ?? 0;
+      if (["fgm", "fg3m", "ftm"].includes(k)) addMakes(k, x - old);
+      else { if (k === "fg3a" && opt.link3 && st.fg3a != null) st.fga += x - old; st[k] = x; }
+    }
+    st.pts = Math.max(0, st.pts);
+    paint(el); schedule();
+  }));
+  box.querySelector("#wiLink3").addEventListener("change", (e) => { opt.link3 = e.target.checked; });
+  box.querySelector("#wiPts").addEventListener("change", (e) => { opt.syncPts = e.target.checked; });
+  box.querySelector("#wiReset").addEventListener("click", () => { st = { ...base }; paint(); schedule(); });
+
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(run, 250); };
+  async function run() {
+    const my = ++seq;
+    const body = { ...params(), player_id: o.pid, stats: st, league: S.leagueKey,
+      teams: +$("#teams").value || 12, roster: +$("#roster").value || 13 };
+    let r;
+    try { r = await api("/api/whatif", { method: "POST", body: JSON.stringify(body) }); }
+    catch (e) { if (my === seq) $("#wiOut").innerHTML = `<p class="warn">${esc(e.message)}</p>`; return; }
+    if (my !== seq) return;                         // a newer edit is already on its way
+    const b = r.before, a = r.after;
+    const move = b ? b.rank - a.rank : 0;
+    $("#wiOut").innerHTML = `
+      <div class="wi-rank">${b ? `<span class="meta">#${b.rank}</span> → ` : ""}<b>#${a.rank}</b>
+        ${b ? (move ? `<span class="${move > 0 ? "up" : "down"}">${move > 0 ? "▲" : "▼"}${Math.abs(move)}</span>` : '<span class="meta">no change</span>') : ""}
+        <span class="meta">· value ${b ? `${b.value.toFixed(2)} → ` : ""}${a.value.toFixed(2)} · of ${r.of}</span></div>
+      ${b ? `<div class="wi-strip"><span class="meta">Now</span>${catStrip(b.v, r.cats)}</div>` : ""}
+      <div class="wi-strip"><span class="meta">${b ? "What if" : "This line"}</span>${catStrip(a.v, r.cats)}</div>
+      <div class="wi-near"><span class="meta">Would rank among:</span> ${r.near.map((n) =>
+        n.me ? `<b>#${n.rank} ${esc(o.name)}</b>` : `<span>#${n.rank} ${esc(n.name)}</span>`).join(" · ")}</div>`;
+  }
+  paint();
+  if (!o.pid) run();
 }
 
 async function loadEspnExtras(pid) {

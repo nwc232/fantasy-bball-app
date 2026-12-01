@@ -332,3 +332,24 @@ button.ptile:hover { box-shadow: 0 2px 8px rgba(0,0,0,.08); transform: translate
   .form .wide { grid-column: auto; }
   .result-grid { grid-template-columns: 1fr; }
 }
+
+/* what-if editor */
+.whatif { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.wi-head { display: flex; justify-content: space-between; align-items: center; }
+.wi-head h3 { margin: 0; }
+.wi-grid { display: grid; grid-template-columns: auto 1fr; gap: 12px 28px; align-items: start; margin-top: 8px; }
+.wi-shoot th, .wi-shoot td { padding: 3px 6px; text-align: right; font-size: 13px; }
+.wi-shoot th.l { text-align: left; font-weight: 700; }
+.wi-shoot td.meta { white-space: nowrap; font-size: 12px; }
+.whatif input[type=number] { width: 5.2em; padding: 4px 6px; font: inherit; font-variant-numeric: tabular-nums; text-align: right; }
+.whatif input:disabled { opacity: .4; }
+.wi-count { display: grid; grid-template-columns: repeat(3, minmax(120px, 1fr)); gap: 8px 14px; }
+.wi-count label { display: grid; grid-template-columns: 3em auto; align-items: center; column-gap: 6px; font-weight: 700; font-size: 13px; }
+.wi-count label .meta { grid-column: 2; font-weight: 400; font-size: 11px; }
+.wi-opts { display: flex; gap: 18px; flex-wrap: wrap; margin: 10px 0 4px; font-size: 13px; }
+.wi-out { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 8px; }
+.wi-rank { font-size: 15px; }
+.wi-rank b { font-size: 24px; font-variant-numeric: tabular-nums; }
+.wi-strip { display: grid; grid-template-columns: 4.5em 1fr; align-items: center; gap: 8px; }
+.wi-near { font-size: 13px; }
+@media (max-width: 800px) { .wi-grid { grid-template-columns: 1fr; } }

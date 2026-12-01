@@ -463,6 +463,18 @@ def _per_game(r) -> dict:
             "fga": round(fga, 1), "fta": round(fta, 1)}
 
 
+LINE_STATS = ["fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "pts", "reb", "ast", "stl", "blk", "tov"]
+
+
+def _line(r) -> dict:
+    """A player's per-game line for the what-if editor (3PA is None when ESPN didn't send it)."""
+    out = {}
+    for k in LINE_STATS:
+        v = r.get(k) if hasattr(r, "get") else None
+        out[k] = None if v is None or (isinstance(v, float) and math.isnan(v)) else round(float(v), 2)
+    return out
+
+
 def _two_weeks(p: dict | None, sched: dict) -> tuple[list[tuple[str, list[int]]], int | None, object]:
     """[(label, day ids)] for this matchup week and next, plus today's day id and the
     calendar anchor. With a league: its matchup weeks. Without: Monday-Sunday weeks."""
@@ -546,7 +558,7 @@ def player_card(pid: str, year: int = 0, split: str = "season", system: str = E.
         i = df.index[df["id"] == pid][0]
         rank = int(sc["value"].rank(ascending=False, method="min")[i])
         snap = {"rank": rank, "of": int(len(df)), "value": round(float(sc.at[i, "value"]), 3),
-                "dropped": sc.at[i, "dropped"],
+                "dropped": sc.at[i, "dropped"], "line": _line(df.loc[i]), "g": int(df.at[i, "g"]),
                 "v": {c: round(float(sc.at[i, f"v_{c}"]), 2) for c in cats}}
 
     windows = []
@@ -629,6 +641,103 @@ def stream(key: str, body: StreamBody):
     res["split"] = used
     res["periods"] = [x for x in sorted(p["matchup_periods"]) if x >= p["current_period"]][:3]
     return _json_safe(res)
+
+
+class WhatIfBody(BaseModel):
+    player_id: str | None = None      # None = a made-up player
+    stats: dict[str, float]           # per-game line: fgm fga fg3m fg3a ftm fta pts reb ast stl blk tov
+    year: int = 0
+    split: str = "season"
+    system: str = E.DEFAULT_SYSTEM
+    punt: str = ""
+    teams: int = 12
+    roster: int = 13
+    league: str | None = None
+    m1: int | None = None
+    ref: str | None = None
+    center: str | None = None
+    transform: int | None = None
+    weights: str | None = None
+    tov: float | None = None
+
+
+CUSTOM_ID = "__custom__"
+
+
+def _check_line(st: dict) -> str | None:
+    need = ["fgm", "fga", "fg3m", "ftm", "fta", "pts", "reb", "ast", "stl", "blk", "tov"]
+    miss = [k for k in need if k not in st]
+    if miss:
+        return "Missing: " + ", ".join(miss)
+    if any(v is None or v < 0 or not math.isfinite(v) for v in st.values()):
+        return "Stats can't be negative."
+    if st["fgm"] > st["fga"] + 1e-9:
+        return "Field goals made can't be more than attempted."
+    if st["ftm"] > st["fta"] + 1e-9:
+        return "Free throws made can't be more than attempted."
+    if st["fg3m"] > st["fgm"] + 1e-9:
+        return "Threes made can't be more than field goals made (every three is a field goal)."
+    if st.get("fg3a") is not None and st["fg3m"] > st["fg3a"] + 1e-9:
+        return "Threes made can't be more than threes attempted."
+    if st.get("fg3a") is not None and st["fg3a"] > st["fga"] + 1e-9:
+        return "Three-point attempts can't be more than field goal attempts."
+    return None
+
+
+@app.post("/api/whatif")
+def whatif(body: WhatIfBody):
+    """Re-rank a player with a stat line you choose (or rank a made-up player)."""
+    sy = _system(body.system, body.ref, body.center, body.transform, body.weights, body.tov, body.m1)
+    cats, teams, roster = E.CATS, body.teams, body.roster
+    if body.league:
+        lg = STORE.league(body.league)
+        if not lg:
+            raise HTTPException(404, "League not loaded; import it again.")
+        frames, cats = lg["frames"], lg["parsed"]["cats"]
+        teams, roster = len(lg["parsed"]["teams"]), lg["parsed"]["roster_size"]
+    else:
+        frames, _ = STORE.pool(body.year or current_year())
+    used, df = _pick_split(frames, body.split)
+    st = {k: float(v) for k, v in body.stats.items() if k in LINE_STATS and v is not None}
+    err = _check_line(st)
+    if err:
+        raise HTTPException(400, err)
+    punts = _punts(body.punt)
+    size = teams * roster
+    df = df.reset_index(drop=True)
+
+    before = None
+    if body.player_id and (df["id"] == body.player_id).any():
+        i = int(df.index[df["id"] == body.player_id][0])
+        b = L.value_pool(df, sy, cats, punts, size)
+        before = {"rank": int(b.at[i, "rank"]), "value": round(float(b.at[i, "value"]), 3),
+                  "v": {c: round(float(b.at[i, f"v_{c}"]), 2) for c in cats}, "line": _line(df.loc[i])}
+        df2 = df.copy()
+    else:                                  # a made-up player with a full, healthy season
+        i = len(df)
+        row = {c: (df[c].iloc[0] if c in df and len(df) else None) for c in df.columns}
+        row.update({"id": CUSTOM_ID, "name": "Custom player", "team": "—", "pos": "",
+                    "fantasy_team": 0, "status": "FREEAGENT", "injury": "", "inj_status": "ACTIVE",
+                    "g": int(df["g"].max()) if len(df) else 1, "mpg": 32.0})
+        df2 = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    for k, v in st.items():
+        old = df2.at[i, k] if k in df2 and body.player_id and before else None
+        # the editor works from a line rounded to 2 decimals: unchanged stats keep their exact value
+        if old is not None and not pd.isna(old) and abs(float(old) - v) < 0.006:
+            continue
+        df2.loc[i, k] = v
+    a = L.value_pool(df2, sy, cats, punts, size)
+    after = {"rank": int(a.at[i, "rank"]), "value": round(float(a.at[i, "value"]), 3),
+             "v": {c: round(float(a.at[i, f"v_{c}"]), 2) for c in cats}}
+    # the players he'd sit between
+    order = a.sort_values("value", ascending=False).reset_index()
+    pos = int(order.index[order["index"] == i][0])
+    near = order.iloc[max(0, pos - 3): pos + 4]
+    return _json_safe({
+        "split": used, "cats": cats, "of": int(len(df2)), "before": before, "after": after,
+        "near": [{"id": r["id"], "name": r["name"], "team": r["team"], "rank": int(r["rank"]),
+                  "value": round(float(r["value"]), 3), "me": int(r["index"]) == i} for _, r in near.iterrows()],
+    })
 
 
 class TradeBody(BaseModel):

@@ -51,6 +51,7 @@ def _season_frame() -> pd.DataFrame:
         "fgm": raw["two_point_made"] + raw["three_point_made"],
         "fga": raw["two_point_attempted"] + raw["three_point_attempted"],
         "ftm": raw["one_point_made"], "fta": raw["one_point_attempted"],
+        "fg3a": raw["three_point_attempted"],
     })
     return df[df["g"] > 0].reset_index(drop=True)
 
@@ -61,7 +62,7 @@ def demo_players() -> list[dict]:
     out = []
     for r in df.itertuples():
         tot = {STAT[k]: float(getattr(r, k)) for k in
-               ["pts", "fg3m", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "ftm", "fta", "min"]}
+               ["pts", "fg3m", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "ftm", "fta", "fg3a", "min"]}
         tot[STAT["gp"]] = float(r.g)
         avg = {k: v / r.g for k, v in tot.items() if k != STAT["gp"]}
         u = rng.random()

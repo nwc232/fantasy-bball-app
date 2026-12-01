@@ -23,7 +23,7 @@ UA = {"User-Agent": "Mozilla/5.0 (fantasy-rankings)", "Accept": "application/jso
 
 # ESPN basketball stat ids
 STAT = {"pts": "0", "blk": "1", "stl": "2", "ast": "3", "reb": "6", "tov": "11",
-        "fgm": "13", "fga": "14", "ftm": "15", "fta": "16", "fg3m": "17",
+        "fgm": "13", "fga": "14", "ftm": "15", "fta": "16", "fg3m": "17", "fg3a": "18",
         "fg_pct": "19", "ft_pct": "20", "min": "40", "gp": "42"}
 # scoring item stat id -> our category key
 SCORING_CAT = {0: "pts", 1: "blk", 2: "stl", 3: "ast", 6: "reb", 11: "tov",
@@ -145,6 +145,9 @@ def _split_stats(p: dict, stat_id: str) -> dict | None:
                 return float(tot.get(STAT[k], 0)) / gp
             row = {k: per_game(k) for k in ["pts", "fg3m", "reb", "ast", "stl", "blk",
                                              "tov", "fgm", "fga", "ftm", "fta"]}
+            # 3PA isn't a category; keep it when ESPN sends it (blank otherwise)
+            has3a = STAT["fg3a"] in avg or STAT["fg3a"] in tot
+            row["fg3a"] = per_game("fg3a") if has3a else float("nan")
             mins = avg.get(STAT["min"])
             row["mpg"] = float(mins) if mins is not None else float(tot.get(STAT["min"], 0)) / gp
             row["g"] = int(round(gp))

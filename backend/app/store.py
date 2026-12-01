@@ -123,7 +123,7 @@ class Store:
             row = espn._player_row(p)
             info[row["id"]] = row
         zero = {k: 0.0 for k in ["pts", "fg3m", "reb", "ast", "stl", "blk", "tov",
-                                  "fgm", "fga", "ftm", "fta", "mpg"]}
+                                  "fgm", "fga", "ftm", "fta", "fg3a", "mpg"]}
         for k in list(espn.SPLITS):
             have = set()
             for part in (roster.get(k), base.get(k)):
