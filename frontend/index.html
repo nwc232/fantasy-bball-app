@@ -175,7 +175,7 @@
         <div class="f-grid">
           <div><h3>Your players <span class="hint">· click: Available → Shopping → Untouchable</span></h3>
             <div id="fMine" class="fchips"></div>
-            <p class="meta">If you mark anyone <b>Shopping</b>, every trade sends at least one of them.</p></div>
+            <p class="meta">If you mark anyone <b>Shopping</b>, every trade sends at least one of them, and you'll see which teams he'd help most.</p></div>
           <div><h3>Their players <span class="hint">· optional</span></h3>
             <div class="row"><label class="inline">Trade with <select id="fPartner"></select></label></div>
             <div class="row"><input id="fTargetIn" list="fTargetList" placeholder="Add a player you want…" style="min-width:260px"><datalist id="fTargetList"></datalist></div>
@@ -188,8 +188,8 @@
           <label class="inline"><input type="checkbox" class="fShape" value="2-1" checked> 2-for-1</label>
           <label class="inline"><input type="checkbox" class="fShape" value="1-2" checked> 1-for-2</label>
           <label class="inline"><input type="checkbox" class="fShape" value="2-2" checked> 2-for-2</label>
-          <label class="inline" title="Trade value uses each player's ranking value, with stars counting extra. Fair = the other team gives up at most a little value.">Fairness <select id="fFair">
-            <option value="fair">Fair for them</option><option value="lean">Slightly in my favour</option><option value="any">Anything</option></select></label>
+          <label class="inline" title="Win-win: both teams' weekly category wins go up, and neither side gives away much more trade value than it gets. Fair by value: the other team gives up at most a little trade value, whether or not it fits them.">Show <select id="fFair">
+            <option value="winwin">Win-win trades</option><option value="fair">Fair by value</option><option value="any">Anything that helps me</option></select></label>
           <button id="fRun" class="primary">Find trades</button><span id="fMsg" class="msg"></span>
         </div>
         <div id="fResult"></div>

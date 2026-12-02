@@ -18,7 +18,9 @@ def test_finder_returns_helpful_fair_trades():
     assert r["trades"], "expected some trades"
     mine = {p["id"] for p in lg["teams"][0]["players"]}
     for t in r["trades"]:
-        assert t["gain"] > 0 and t["partner_net"] >= -0.10 - 1e-9
+        # win-win by default: both teams gain, and neither gives away much more value
+        assert t["gain"] >= 0.05 and t["partner_gain"] >= 0.05   # rounded to 2 dp
+        assert t["partner_net"] >= -0.20 - 1e-9 and t["my_net"] >= -0.20 - 1e-9
         assert {p["id"] for p in t["give"]} <= mine
         assert not ({p["id"] for p in t["get"]} & mine)
         assert t["partner_id"] != me
@@ -43,3 +45,15 @@ def test_priorities_untouchables_shop_and_targets():
     assert all(tgt in {p["id"] for p in t["get"]} and t["partner_id"] == other["id"] for t in r["trades"])
     bad = c.post(f"/api/league/{key}/find_trades", json={"team_id": me, "weights": {c_: 0 for c_ in lg["cats"]}})
     assert bad.status_code == 400
+
+
+def test_fair_by_value_mode_and_shopping_interest():
+    key, lg = _league()
+    team = lg["teams"][0]; me = team["id"]
+    r = c.post(f"/api/league/{key}/find_trades", json={"team_id": me, "fairness": "fair"}).json()
+    assert all(t["partner_net"] >= -0.10 - 1e-9 for t in r["trades"])
+    shop = team["players"][2]["id"]
+    r = c.post(f"/api/league/{key}/find_trades", json={"team_id": me, "shop": [shop]}).json()
+    assert len(r["interest"]) == 1 and r["interest"][0]["player"]["id"] == shop
+    gains = [t["gain"] for t in r["interest"][0]["teams"]]
+    assert len(gains) == len(lg["teams"]) - 1 and gains == sorted(gains, reverse=True)

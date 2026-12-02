@@ -1058,9 +1058,19 @@ async function runFinder() {
 }
 function renderFinder() {
   const r = S.finder.last;
-  if (!r.trades.length) { $("#fResult").innerHTML = `<p class="note">No trades found that help you and pass the fairness setting. Try "Slightly in my favour", more shapes, or fewer untouchables.</p>`; return; }
+  // which teams would gain most from each player you're shopping
+  const interest = (r.interest || []).map((it) => `<div class="interest"><b>${esc(it.player.name)}</b> would help most:
+    ${it.teams.slice(0, 5).map((t) => `<button class="fchip" data-team="${t.team_id}" title="Only look at trades with ${esc(t.team)}">${esc(t.team)}
+      <span class="${t.gain >= 0 ? "up" : "down"}">${t.gain >= 0 ? "+" : ""}${t.gain.toFixed(2)}</span>${t.helps.length ? ` <span class="meta">${t.helps.map((c) => LABEL[c]).join(" ")}</span>` : ""}</button>`).join("")}</div>`).join("");
+  const bindInterest = () => $$("#fResult .interest .fchip").forEach((b) => b.addEventListener("click", () => {
+    S.finder.partner = b.dataset.team; setupFinder(); runFinder();
+  }));
+  if (!r.trades.length) {
+    $("#fResult").innerHTML = `${interest}<p class="note">No trades found. ${r.mode === "winwin" ? 'None that help both teams: try "Fair by value", more trade shapes, or fewer untouchables.' : "Try more trade shapes or fewer untouchables."}</p>`;
+    bindInterest(); return;
+  }
   const sort = S.finder.sort;
-  const list = [...r.trades].sort((a, b) => sort === "both" ? (b.partner_gain - a.partner_gain) || (b.gain - a.gain) : b.gain - a.gain);
+  const list = [...r.trades].sort((a, b) => sort === "both" ? (b.gain + b.partner_gain) - (a.gain + a.partner_gain) : b.gain - a.gain);
   const names = (ps) => ps.map((p) => `<b>${esc(p.name)}</b> <span class="meta">#${p.rank ?? "–"}</span>`).join(" + ");
   const delta = (d) => `<div class="catstrip" style="grid-template-columns:repeat(${r.cats.length},1fr)">${r.cats.map((c) =>
     `<span style="${heat(d[c] / 8)}" title="${LABEL[c]}: chance to win ${r.base[c].toFixed(0)}% → ${(r.base[c] + d[c]).toFixed(0)}%">${LABEL[c]}<br><small>${d[c] > 0 ? "+" : ""}${d[c].toFixed(0)}</small></span>`).join("")}</div>`;
@@ -1069,7 +1079,8 @@ function renderFinder() {
     : t.partner_net >= -0.1 ? `<span class="tag acc" title="Trade value is about even">fair</span>`
     : `<span class="tag bad" title="They give up more trade value than they get, so they may say no">in your favour</span>`;
   $("#fResult").innerHTML = `
-    <div class="row"><span class="seg" id="fSort"><button data-v="me" class="${sort === "me" ? "on" : ""}">Best for me</button><button data-v="both" class="${sort === "both" ? "on" : ""}">Helps them most</button></span>
+    ${interest}
+    <div class="row"><span class="seg" id="fSort"><button data-v="me" class="${sort === "me" ? "on" : ""}">Best for me</button><button data-v="both" class="${sort === "both" ? "on" : ""}">Best for both</button></span>
       <span class="meta">${list.length} trades · numbers under each category are the change in your weekly win chance (points)</span></div>
     ${list.map((t, i) => `<div class="fcard">
       <div class="fc-head"><div>Give ${names(t.give)} <span class="arrow">→</span> get ${names(t.get)} <span class="meta">from ${esc(t.partner)}</span></div>
@@ -1078,10 +1089,11 @@ function renderFinder() {
       ${t.my_drop ? `<div class="meta">You drop ${esc(t.my_drop.name)} to make room.</div>` : ""}
       ${delta(t.cat_delta)}
       <div class="fc-meta"><span>You: <b class="${t.gain >= 0 ? "up" : "down"}">${t.gain >= 0 ? "+" : ""}${t.gain.toFixed(2)}</b> weighted cats/week</span>
-        <span>${esc(t.partner)}: <b class="${t.partner_gain >= 0 ? "up" : "down"}">${t.partner_gain >= 0 ? "+" : ""}${t.partner_gain.toFixed(2)}</b> cats/week</span>
+        <span>${esc(t.partner)}: <b class="${t.partner_gain >= 0 ? "up" : "down"}">${t.partner_gain >= 0 ? "+" : ""}${t.partner_gain.toFixed(2)}</b> cats/week${t.partner_punts.length ? ` <span class="meta" title="They win these under 20% of weeks, so we assume they punt them">(punting ${t.partner_punts.map((c) => LABEL[c]).join(", ")})</span>` : ""}</span>
         <span>Value ${fair(t)}</span></div>
     </div>`).join("")}`;
   $$("#fSort button").forEach((b) => b.addEventListener("click", () => { S.finder.sort = b.dataset.v; renderFinder(); }));
+  bindInterest();
   $$("#fResult .fcard button[data-i]").forEach((b) => b.addEventListener("click", () => {
     const t = list[+b.dataset.i];
     S.trade.a = S.myTeam; S.trade.b = t.partner_id; resetSel();
@@ -1234,7 +1246,8 @@ function renderMethod() {
 
   <h2>Trade finder</h2>
   <p>The finder tries every 1-for-1, 2-for-1, 1-for-2 and 2-for-2 trade between your team and the others. For each one it estimates your chance to win each category against every other team in a typical week (the same model as the matchup and trade pages). Your score is those chances added up, with <b>Need</b> categories counted twice and <b>Don't care</b> ones ignored. A category you already win 90% of weeks can't go much higher, so piling on more of it scores poorly; dropping it to 60% costs you. That's how the finder targets your weak spots without wrecking your strengths.</p>
-  <p><b>Fairness</b> uses each player's ranking value, squared so one star is worth more than two decent players. The team that ends up with an extra player drops its lowest-valued one, and the team with an open spot picks up a free agent. "Fair for them" means the other team loses at most a little trade value. The finder also shows how the trade changes their weekly categories, and "Helps them most" sorts trades they're more likely to accept to the top. "Open in analyzer" runs the full analysis with the best-fit pickup.</p>
+  <p><b>Win-win</b> (the default) scores the other team the same way, assuming they punt any category they win in under 20% of weeks, and keeps only trades that raise both teams' weekly category wins. That's how a lower-ranked player who fits you better can be the right return: rank alone doesn't decide it.</p>
+  <p>A <b>value guard</b> stops either side from giving away far more than it gets. It uses each player's ranking value squared, so one star outweighs two decent players. The team that ends up with an extra player drops its lowest-valued one, and the team with an open spot picks up a free agent. "Fair by value" drops the win-win requirement and only checks that the other team doesn't lose much value. Mark a player <b>Shopping</b> to see which teams he'd help most; click a team to search trades with them only. "Open in analyzer" runs the full analysis with the best-fit pickup.</p>
 
   <h2>What the draft simulations say</h2>
   <p>Background study (other systems tested here aren't offered in the app right now). The 2025-26 season was replayed for each system: 1,000 snake drafts of 12 teams × 13 rounds, then every week played from real box scores (all-play, 9-cat H2H). Eleven opponents draft off standard Z with some randomness; one test team uses the system being tested. <i>Perfect info</i> values players on the full season. <i>Real-world</i> values them on Oct–Dec and plays Jan–Apr. Numbers are the test team's matchup win %.</p>

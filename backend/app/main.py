@@ -749,7 +749,7 @@ class FinderBody(BaseModel):
     targets: list[str] = []                 # if set, every trade brings back at least one of these
     partner: int | None = None
     shapes: list[str] = ["1-1", "2-1", "1-2", "2-2"]
-    fairness: str = "fair"
+    fairness: str = "winwin"
     split: str = "season"
     system: str = E.DEFAULT_SYSTEM
     m1: int | None = None

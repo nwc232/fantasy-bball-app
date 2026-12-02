@@ -8,7 +8,14 @@ How a trade is scored for you
   so adding to a category you already win easily is worth little: that's what
   makes "more of what I already have" score poorly without any special rule.
 
-How fairness is judged
+How the other team is judged
+  The same way, with their own weights: we assume a team punts any category it
+  wins in under 20% of weeks (weight 0) and cares about the rest equally. The
+  default "win-win" mode only keeps trades that raise BOTH teams' weekly
+  category wins, so a lower-ranked player can be the right return if he fits
+  your team better (and yours fits theirs).
+
+Value guard (also applied to your side in win-win mode, so you don't give away far more than you get)
   Each player's ranking value (the selected system, no punts), squared
   so one star is worth more than two average players (managers won't
   hand over a star for two decent players of the same total value). The other team's
@@ -32,7 +39,10 @@ from . import engine as E
 from .league import IR_SLOT, SIGN, free_agent_ids, _pinfo
 
 SHAPES = {"1-1": (1, 1), "2-1": (2, 1), "1-2": (1, 2), "2-2": (2, 2)}
-FAIRNESS = {"fair": -0.10, "lean": -0.25, "any": None}     # min trade-value change for the other team
+# mode -> (min trade-value change for the other team, both teams must gain?)
+FAIRNESS = {"winwin": (-0.20, True), "fair": (-0.10, False), "any": (None, False)}
+MIN_GAIN = 0.05            # cats/week that counts as "helps"
+PUNT_BELOW = 0.20          # a team that wins a category under 20% of weeks is treated as punting it
 STAR_POWER = 2.0
 WEEK_GAMES = 3.5
 
@@ -70,7 +80,7 @@ def _cat_p(mu, var, omu, ovar, sign):
 def find_trades(league: dict, pool: pd.DataFrame, cats: list[str], team_id: int,
                 weights: dict[str, float], fair_value: dict[str, float],
                 untouchable=(), shop=(), targets=(), partner: int | None = None,
-                shapes=("1-1", "2-1", "1-2", "2-2"), fairness: str = "fair",
+                shapes=("1-1", "2-1", "1-2", "2-2"), fairness: str = "winwin",
                 limit: int = 40) -> dict:
     cols = _stat_cols(cats)
     sign = np.array([SIGN[c] for c in cats])
@@ -109,6 +119,12 @@ def find_trades(league: dict, pool: pd.DataFrame, cats: list[str], team_id: int,
     others = [t for t in tids if t != team_id]
     base_me, base_me_cat = score(MU[team_id], VAR[team_id], others, w)
     ones = np.ones(len(cats))
+    # each team's category win rates, and the categories they seem to punt
+    team_cat = {}
+    for tid in tids:
+        _, team_cat[tid] = score(MU[tid], VAR[tid], [o for o in tids if o != tid], ones)
+    tw = {tid: np.where(team_cat[tid] < PUNT_BELOW, 0.0, 1.0) for tid in tids}
+    tw = {tid: (x if x.sum() else ones) for tid, x in tw.items()}
 
     # free agents each team would pick up for an open spot (best of the top few by value)
     fa_ids = free_agent_ids(teams.values(), pool)[:12]
@@ -131,7 +147,7 @@ def find_trades(league: dict, pool: pd.DataFrame, cats: list[str], team_id: int,
         return [c for c in out if not must or must & set(c)]
 
     results = []
-    lim = FAIRNESS.get(fairness, FAIRNESS["fair"])
+    lim, both = FAIRNESS.get(fairness, FAIRNESS["winwin"])
     partners = [partner] if partner else others
     for pt in partners:
         if pt not in teams or pt == team_id:
@@ -140,7 +156,7 @@ def find_trades(league: dict, pool: pd.DataFrame, cats: list[str], team_id: int,
         if targets and not (targets & set(their)):
             continue
         by_val_pt = sorted(active[pt], key=lambda p: val[p])
-        pt_fa = best_fa(pt, ones)
+        pt_fa = best_fa(pt, tw[pt])
         if pt_fa == my_fa and len(fa_ids) > 1:
             pt_fa = next(f for f in fa_ids if f != my_fa)
         rest = [o for o in tids if o not in (team_id, pt)]
@@ -176,12 +192,14 @@ def find_trades(league: dict, pool: pd.DataFrame, cats: list[str], team_id: int,
             me_mu, me_var = _mu_var(me_tot, gpp[team_id], cats, cols)
             pt_mu, pt_var = _mu_var(pt_tot, gpp[pt], cats, cols)
             s_me, cat_me = score(me_mu, me_var, rest, w, (pt_mu, pt_var))
-            s_pt, _ = score(pt_mu, pt_var, rest, ones, (me_mu, me_var))
-            base_pt, _ = score(MU[pt], VAR[pt], [o for o in tids if o != pt], ones)
+            s_pt, _ = score(pt_mu, pt_var, rest, tw[pt], (me_mu, me_var))
+            base_pt, _ = score(MU[pt], VAR[pt], [o for o in tids if o != pt], tw[pt])
             my_net = rval[None, :] - gval[:, None] + me_vadj
             pt_net = gval[:, None] - rval[None, :] + pt_vadj
             gain = s_me - base_me
-            keep = gain > 0.02
+            keep = gain > (MIN_GAIN if both else 0.02)
+            if both:       # both must gain, and neither side gives away much more value than it gets
+                keep &= ((s_pt - base_pt) > MIN_GAIN) & (my_net >= lim)
             if lim is not None:
                 keep &= pt_net >= lim
             for i, j in zip(*np.nonzero(keep)):
@@ -195,7 +213,10 @@ def find_trades(league: dict, pool: pd.DataFrame, cats: list[str], team_id: int,
                 })
 
     # best for me first; keep the list varied (no player in more than a few trades)
-    results.sort(key=lambda r: -(r["gain"] + 0.25 * max(0.0, r["partner_gain"])))
+    if both:       # win-win: what the trade adds for the two teams together
+        results.sort(key=lambda r: -(r["gain"] + 0.5 * r["partner_gain"]))
+    else:
+        results.sort(key=lambda r: -(r["gain"] + 0.25 * max(0.0, r["partner_gain"])))
     seen_get, seen_give, out = {}, {}, []
     for r in results:
         # skip a trade that is just an earlier one plus a throw-in
@@ -212,10 +233,27 @@ def find_trades(league: dict, pool: pd.DataFrame, cats: list[str], team_id: int,
         if len(out) >= limit:
             break
 
+    interest = []
+    for p in sorted(shop):
+        if p not in X.index:
+            continue
+        rows = []
+        for pt in others:
+            drop = next((q for q in sorted(active[pt], key=lambda q: val[q])), None)
+            t2 = tot[pt] + X.loc[p].to_numpy() - (X.loc[drop].to_numpy() if drop else 0)
+            m, v = _mu_var(t2, gpp[pt], cats, cols)
+            s2, c2 = score(m, v, [o for o in tids if o != pt], tw[pt])
+            s0, _ = score(MU[pt], VAR[pt], [o for o in tids if o != pt], tw[pt])
+            rows.append({"team_id": pt, "team": teams[pt]["name"], "gain": round(float(s2 - s0), 2),
+                         "helps": [c for k, c in enumerate(cats) if c2[k] - team_cat[pt][k] >= 0.08 and tw[pt][k]]})
+        rows.sort(key=lambda r: -r["gain"])
+        interest.append({"player": _pinfo(pv, p), "teams": rows})
+
     info = lambda p: {**_pinfo(pv, p), "value": round(float(val[p]), 2)} if p else None
     names = {t["id"]: t["name"] for t in league["teams"]}
     return {
-        "team_id": team_id, "cats": cats, "searched": len(results),
+        "team_id": team_id, "cats": cats, "searched": len(results), "mode": fairness,
+        "interest": interest,
         "base": {c: round(float(base_me_cat[k]) * 100, 1) for k, c in enumerate(cats)},
         "trades": [{
             "partner_id": r["partner"], "partner": names[r["partner"]], "shape": r["shape"],
@@ -224,6 +262,7 @@ def find_trades(league: dict, pool: pd.DataFrame, cats: list[str], team_id: int,
             "partner_fa": info(r["pt_fa"]), "partner_drop": info(r["pt_drop"]),
             "gain": round(r["gain"], 2),
             "partner_gain": round(r["partner_gain"], 2),
+            "partner_punts": [c for k, c in enumerate(cats) if tw[r["partner"]][k] == 0],
             "my_net": round(r["my_net"], 2), "partner_net": round(r["partner_net"], 2),
             "cat_delta": {c: round(float(r["cat"][k] - base_me_cat[k]) * 100, 1) for k, c in enumerate(cats)},
         } for r in out],
