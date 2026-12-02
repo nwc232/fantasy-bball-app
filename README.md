@@ -2,6 +2,7 @@
 
 Live 9-cat fantasy basketball rankings with punts, plus ESPN league import, H2H matchup odds, power rankings and a trade analyzer.
 
+- **Trade finder** (Trades tab): set category priorities and untouchable/shopping players, optionally target players, and it searches 1-for-1 to 2-for-2 trades that raise your weekly category wins while staying fair by trade value.
 - **Rankings**: two systems, DURANT H2H (Josh Lloyd's setup, the default) and Standard 9-cat. The engine still holds Category Lab, G-score and plain DURANT, so they can be switched back on by adding them to `SHOWN` in `engine.py`. **Model settings** exposes every switch: what the scale is measured against (rostered / rostered + waivers / whole NBA), the zero point (pool average / waiver level), the transform, category weights, turnover weight, and Minus 1. Change any of them and you get a Custom system. Stats can be this season, last 7/15/30 days, ESPN projections or last season. The punt chips drop categories, and "vs Z" shows each player's movement against the standard rank.
 - **Team build**: works out what your roster should build around.
   - **Where you stand:** your weekly win % in each category against the league.

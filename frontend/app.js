@@ -14,6 +14,7 @@ const S = {
   punts: new Set(store.get("punts", [])),
   myTeam: store.get("myTeam", null),
   selTeam: null,
+  finder: { team: null, w: {}, mine: {}, targets: [], partner: "" },
   trade: { a: null, b: null, aGive: new Set(), bGive: new Set(), aDrop: new Set(), bDrop: new Set(), aAdd: [], bAdd: [] },
 };
 const LABEL = { pts: "PTS", fg3m: "3PM", reb: "REB", ast: "AST", stl: "STL", blk: "BLK", fg: "FG%", ft: "FT%", tov: "TO" };
@@ -194,6 +195,7 @@ async function init() {
   }));
   ["#sWeek", "#sMode"].forEach((id) => $(id).addEventListener("change", () => runStream(true)));
   $("#tClear").addEventListener("click", () => { setupTrade(true); $("#tResult").innerHTML = ""; });
+  finderBind();
   $("#tA").addEventListener("change", () => { S.trade.a = +$("#tA").value; resetSel(); renderTradeLists(); });
   $("#tB").addEventListener("change", () => { S.trade.b = +$("#tB").value; resetSel(); renderTradeLists(); });
 
@@ -987,6 +989,107 @@ function setupTrade(reset) {
   $("#tB").innerHTML = opts + `<option value="0">Free agents (add/drop)</option>`;
   $("#tA").value = S.trade.a; $("#tB").value = S.trade.b;
   renderTradeLists();
+  setupFinder();
+}
+
+/* ---------- trade finder ---------- */
+const F_W = { normal: 1, need: 2, skip: 0 };
+const F_NEXT = { normal: "need", need: "skip", skip: "normal" };
+const F_LABEL = { normal: "Normal", need: "Need", skip: "Don't care" };
+const P_NEXT = { avail: "shop", shop: "keep", keep: "avail" };
+const P_LABEL = { avail: "", shop: "Shopping", keep: "Untouchable" };
+function setupFinder() {
+  const F = S.finder, L = S.league;
+  if (F.team !== S.myTeam) { F.team = S.myTeam; F.w = {}; F.mine = {}; F.targets = []; F.partner = ""; $("#fResult").innerHTML = ""; }
+  const pw = (L.power || []).find((t) => t.team_id === S.myTeam);
+  $("#fCats").innerHTML = L.cats.map((c) => {
+    const st = F.w[c] || "normal", wp = pw ? pw.cats[c].win_pct : null;
+    const t = wp == null ? "" : wp >= 65 ? "strong" : wp < 35 ? "weak" : "swing";
+    return `<button class="ptile ${t} f-${st}" data-cat="${c}"><div class="c">${LABEL[c]}</div>
+      <div class="w">${wp == null ? "–" : wp.toFixed(0) + "%"}</div><div class="pt-state">${F_LABEL[st]}</div></button>`;
+  }).join("");
+  $$("#fCats .ptile").forEach((b) => b.addEventListener("click", () => { const c = b.dataset.cat; F.w[c] = F_NEXT[F.w[c] || "normal"]; setupFinder(); }));
+  const mine = tradePlayers(S.myTeam);
+  $("#fMine").innerHTML = mine.map((p) => { const st = F.mine[p.id] || "avail";
+    return `<button class="fchip p-${st}" data-id="${p.id}">${esc(p.name)} <span class="meta">#${p.rank ?? "–"}</span>${P_LABEL[st] ? ` <b>${P_LABEL[st]}</b>` : ""}</button>`; }).join("");
+  $$("#fMine .fchip").forEach((b) => b.addEventListener("click", () => { const id = b.dataset.id; F.mine[id] = P_NEXT[F.mine[id] || "avail"]; setupFinder(); }));
+  $("#fPartner").innerHTML = `<option value="">Any team</option>` + L.teams.filter((t) => t.id !== S.myTeam).map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join("");
+  $("#fPartner").value = F.partner;
+  const others = L.teams.filter((t) => t.id !== S.myTeam && (!F.partner || t.id === +F.partner));
+  $("#fTargetList").innerHTML = others.flatMap((t) => t.players.map((p) => `<option value="${esc(p.name)} · ${esc(t.name)}"></option>`)).join("");
+  const byId = Object.fromEntries(L.teams.flatMap((t) => t.players.map((p) => [p.id, { ...p, owner: t.name }])));
+  $("#fTargets").innerHTML = F.targets.map((id) => `<button class="fchip p-shop" data-id="${id}">${esc(byId[id] ? byId[id].name : id)} <span class="meta">${esc(byId[id] ? byId[id].owner : "")}</span> ✕</button>`).join("");
+  $$("#fTargets .fchip").forEach((b) => b.addEventListener("click", () => { F.targets = F.targets.filter((x) => x !== b.dataset.id); setupFinder(); }));
+}
+function finderBind() {
+  $$("#tradeMode button").forEach((b) => b.addEventListener("click", () => {
+    $$("#tradeMode button").forEach((x) => x.classList.toggle("on", x === b));
+    $("#finder").classList.toggle("hidden", b.dataset.v !== "find");
+    $("#analyzer").classList.toggle("hidden", b.dataset.v !== "analyze");
+  }));
+  $("#fPartner").addEventListener("change", (e) => { S.finder.partner = e.target.value; setupFinder(); });
+  $("#fTargetIn").addEventListener("change", (e) => {
+    const [name, team] = e.target.value.split(" · ");
+    const t = S.league.teams.find((x) => x.name === team);
+    const p = t && t.players.find((x) => x.name === name);
+    if (p && !S.finder.targets.includes(p.id)) S.finder.targets.push(p.id);
+    e.target.value = ""; setupFinder();
+  });
+  $("#fRun").addEventListener("click", runFinder);
+}
+async function runFinder() {
+  const F = S.finder;
+  const shapes = $$(".fShape").filter((x) => x.checked).map((x) => x.value);
+  if (!shapes.length) { $("#fMsg").textContent = "Pick at least one trade shape."; return; }
+  const sp = params();
+  const body = { team_id: S.myTeam, split: sp.split, system: sp.system, m1: sp.m1, ref: sp.ref, center: sp.center,
+    transform: sp.transform, weights_set: sp.weights, tov: sp.tov,
+    weights: Object.fromEntries(S.league.cats.map((c) => [c, F_W[F.w[c] || "normal"]])),
+    untouchable: Object.keys(F.mine).filter((k) => F.mine[k] === "keep"),
+    shop: Object.keys(F.mine).filter((k) => F.mine[k] === "shop"),
+    targets: F.targets, partner: F.partner ? +F.partner : null, shapes, fairness: $("#fFair").value };
+  $("#fMsg").textContent = "Searching…";
+  try {
+    const r = await api(`/api/league/${encodeURIComponent(S.leagueKey)}/find_trades`, { method: "POST", body: JSON.stringify(body) });
+    $("#fMsg").textContent = "";
+    S.finder.last = r; S.finder.sort = S.finder.sort || "me";
+    renderFinder();
+  } catch (e) { $("#fMsg").textContent = e.message; }
+}
+function renderFinder() {
+  const r = S.finder.last;
+  if (!r.trades.length) { $("#fResult").innerHTML = `<p class="note">No trades found that help you and pass the fairness setting. Try "Slightly in my favour", more shapes, or fewer untouchables.</p>`; return; }
+  const sort = S.finder.sort;
+  const list = [...r.trades].sort((a, b) => sort === "both" ? (b.partner_gain - a.partner_gain) || (b.gain - a.gain) : b.gain - a.gain);
+  const names = (ps) => ps.map((p) => `<b>${esc(p.name)}</b> <span class="meta">#${p.rank ?? "–"}</span>`).join(" + ");
+  const delta = (d) => `<div class="catstrip" style="grid-template-columns:repeat(${r.cats.length},1fr)">${r.cats.map((c) =>
+    `<span style="${heat(d[c] / 8)}" title="${LABEL[c]}: chance to win ${r.base[c].toFixed(0)}% → ${(r.base[c] + d[c]).toFixed(0)}%">${LABEL[c]}<br><small>${d[c] > 0 ? "+" : ""}${d[c].toFixed(0)}</small></span>`).join("")}</div>`;
+  // partner_net = trade value the other team gains (stars count extra; open spots and drops included)
+  const fair = (t) => t.partner_net >= 0.1 ? `<span class="tag" title="They get more trade value than they give">you overpay</span>`
+    : t.partner_net >= -0.1 ? `<span class="tag acc" title="Trade value is about even">fair</span>`
+    : `<span class="tag bad" title="They give up more trade value than they get, so they may say no">in your favour</span>`;
+  $("#fResult").innerHTML = `
+    <div class="row"><span class="seg" id="fSort"><button data-v="me" class="${sort === "me" ? "on" : ""}">Best for me</button><button data-v="both" class="${sort === "both" ? "on" : ""}">Helps them most</button></span>
+      <span class="meta">${list.length} trades · numbers under each category are the change in your weekly win chance (points)</span></div>
+    ${list.map((t, i) => `<div class="fcard">
+      <div class="fc-head"><div>Give ${names(t.give)} <span class="arrow">→</span> get ${names(t.get)} <span class="meta">from ${esc(t.partner)}</span></div>
+        <button class="ghost small" data-i="${i}">Open in analyzer</button></div>
+      ${t.my_fa ? `<div class="meta">You pick up ${esc(t.my_fa.name)} for the open spot.</div>` : ""}
+      ${t.my_drop ? `<div class="meta">You drop ${esc(t.my_drop.name)} to make room.</div>` : ""}
+      ${delta(t.cat_delta)}
+      <div class="fc-meta"><span>You: <b class="${t.gain >= 0 ? "up" : "down"}">${t.gain >= 0 ? "+" : ""}${t.gain.toFixed(2)}</b> weighted cats/week</span>
+        <span>${esc(t.partner)}: <b class="${t.partner_gain >= 0 ? "up" : "down"}">${t.partner_gain >= 0 ? "+" : ""}${t.partner_gain.toFixed(2)}</b> cats/week</span>
+        <span>Value ${fair(t)}</span></div>
+    </div>`).join("")}`;
+  $$("#fSort button").forEach((b) => b.addEventListener("click", () => { S.finder.sort = b.dataset.v; renderFinder(); }));
+  $$("#fResult .fcard button[data-i]").forEach((b) => b.addEventListener("click", () => {
+    const t = list[+b.dataset.i];
+    S.trade.a = S.myTeam; S.trade.b = t.partner_id; resetSel();
+    t.give.forEach((p) => S.trade.aGive.add(p.id)); t.get.forEach((p) => S.trade.bGive.add(p.id));
+    $("#tA").value = S.trade.a; $("#tB").value = S.trade.b; renderTradeLists();
+    $$("#tradeMode button")[1].click();
+    runTrade();
+  }));
 }
 function tradePlayers(teamId) {
   if (teamId === 0) return S.league.free_agents;
@@ -1128,6 +1231,10 @@ function renderMethod() {
   <p><b>Minus 1</b> can be toggled on either system. <b>Model settings</b> lets you try other combinations (reference pool, transform, weights, turnover weight); any change makes a "Custom" system.</p>
   <p><b>Eligibility</b> scales with the season. To set the scale or fit the transform, a player needs 25% of the most games anyone has played (2 games in the first week, about 21 by season's end) and 10+ minutes a game. The Min GP filter on the rankings page uses the same 25% rule.</p>
   <p><b>Punting</b> removes a category from player values. Matchup and trade odds still score every category, because your opponents still win them.</p>
+
+  <h2>Trade finder</h2>
+  <p>The finder tries every 1-for-1, 2-for-1, 1-for-2 and 2-for-2 trade between your team and the others. For each one it estimates your chance to win each category against every other team in a typical week (the same model as the matchup and trade pages). Your score is those chances added up, with <b>Need</b> categories counted twice and <b>Don't care</b> ones ignored. A category you already win 90% of weeks can't go much higher, so piling on more of it scores poorly; dropping it to 60% costs you. That's how the finder targets your weak spots without wrecking your strengths.</p>
+  <p><b>Fairness</b> uses each player's ranking value, squared so one star is worth more than two decent players. The team that ends up with an extra player drops its lowest-valued one, and the team with an open spot picks up a free agent. "Fair for them" means the other team loses at most a little trade value. The finder also shows how the trade changes their weekly categories, and "Helps them most" sorts trades they're more likely to accept to the top. "Open in analyzer" runs the full analysis with the best-fit pickup.</p>
 
   <h2>What the draft simulations say</h2>
   <p>Background study (other systems tested here aren't offered in the app right now). The 2025-26 season was replayed for each system: 1,000 snake drafts of 12 teams × 13 rounds, then every week played from real box scores (all-play, 9-cat H2H). Eleven opponents draft off standard Z with some randomness; one test team uses the system being tested. <i>Perfect info</i> values players on the full season. <i>Real-world</i> values them on Oct–Dec and plays Jan–Apr. Numbers are the test team's matchup win %.</p>

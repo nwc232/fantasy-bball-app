@@ -19,6 +19,7 @@ from . import espn
 from . import league as L
 from . import stream as ST
 from . import build as BUILD
+from . import finder as FIND
 from .store import STORE, current_year
 
 app = FastAPI(title="Fantasy Category Rankings")
@@ -738,6 +739,40 @@ def whatif(body: WhatIfBody):
         "near": [{"id": r["id"], "name": r["name"], "team": r["team"], "rank": int(r["rank"]),
                   "value": round(float(r["value"]), 3), "me": int(r["index"]) == i} for _, r in near.iterrows()],
     })
+
+
+class FinderBody(BaseModel):
+    team_id: int
+    weights: dict[str, float] = {}          # category -> 2 need / 1 normal / 0 don't care
+    untouchable: list[str] = []
+    shop: list[str] = []                    # if set, every trade sends at least one of these
+    targets: list[str] = []                 # if set, every trade brings back at least one of these
+    partner: int | None = None
+    shapes: list[str] = ["1-1", "2-1", "1-2", "2-2"]
+    fairness: str = "fair"
+    split: str = "season"
+    system: str = E.DEFAULT_SYSTEM
+    m1: int | None = None
+    ref: str | None = None
+    center: str | None = None
+    transform: int | None = None
+    weights_set: str | None = None
+    tov: float | None = None
+
+
+@app.post("/api/league/{key}/find_trades")
+def find_trades(key: str, body: FinderBody):
+    sy = _system(body.system, body.ref, body.center, body.transform, body.weights_set, body.tov, body.m1)
+    lg, p, used, pool, punts, _ = _league_ctx(key, body.split, sy, "")     # fairness ignores punts
+    fair = dict(zip(pool["id"], pool["value"]))
+    try:
+        res = FIND.find_trades(p, pool, p["cats"], body.team_id, body.weights, fair,
+                               body.untouchable, body.shop, body.targets, body.partner,
+                               body.shapes, body.fairness)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    res["split"] = used
+    return _json_safe(res)
 
 
 class TradeBody(BaseModel):

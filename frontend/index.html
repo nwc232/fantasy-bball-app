@@ -21,7 +21,7 @@
     <button data-tab="build">Team build</button>
     <button data-tab="matchups">Matchups</button>
     <button data-tab="stream">Streaming</button>
-    <button data-tab="trade">Trade analyzer</button>
+    <button data-tab="trade">Trades</button>
     <button data-tab="method">Method</button>
   </nav>
 </header>
@@ -165,6 +165,37 @@
   <section id="tab-trade" class="tab">
     <div class="needs-league">Import a league (or the demo) on the League tab first.</div>
     <div class="league-only hidden">
+      <div class="row"><span class="seg" id="tradeMode">
+        <button data-v="find" class="on">Find trades</button><button data-v="analyze">Analyze a trade</button></span></div>
+
+      <div id="finder">
+        <h3>What do you need? <span class="hint">· click to cycle Normal → Need → Don't care. % = your chance to win it in a typical week</span></h3>
+        <div class="ptiles" id="fCats"></div>
+        <p class="note">Trades are scored by how much they raise your weekly category wins, with <b>Need</b> counting double and <b>Don't care</b> not at all. A category you already win most weeks gains little from more of the same, so the finder looks for help where you're losing, as long as it doesn't sink what you're winning.</p>
+        <div class="f-grid">
+          <div><h3>Your players <span class="hint">· click: Available → Shopping → Untouchable</span></h3>
+            <div id="fMine" class="fchips"></div>
+            <p class="meta">If you mark anyone <b>Shopping</b>, every trade sends at least one of them.</p></div>
+          <div><h3>Their players <span class="hint">· optional</span></h3>
+            <div class="row"><label class="inline">Trade with <select id="fPartner"></select></label></div>
+            <div class="row"><input id="fTargetIn" list="fTargetList" placeholder="Add a player you want…" style="min-width:260px"><datalist id="fTargetList"></datalist></div>
+            <div id="fTargets" class="fchips"></div>
+            <p class="meta">If you add targets, every trade brings back at least one of them.</p></div>
+        </div>
+        <div class="row">
+          <span class="meta">Shapes (you give–you get):</span>
+          <label class="inline"><input type="checkbox" class="fShape" value="1-1" checked> 1-for-1</label>
+          <label class="inline"><input type="checkbox" class="fShape" value="2-1" checked> 2-for-1</label>
+          <label class="inline"><input type="checkbox" class="fShape" value="1-2" checked> 1-for-2</label>
+          <label class="inline"><input type="checkbox" class="fShape" value="2-2" checked> 2-for-2</label>
+          <label class="inline" title="Trade value uses each player's ranking value, with stars counting extra. Fair = the other team gives up at most a little value.">Fairness <select id="fFair">
+            <option value="fair">Fair for them</option><option value="lean">Slightly in my favour</option><option value="any">Anything</option></select></label>
+          <button id="fRun" class="primary">Find trades</button><span id="fMsg" class="msg"></span>
+        </div>
+        <div id="fResult"></div>
+      </div>
+
+      <div id="analyzer" class="hidden">
       <div class="trade-pick">
         <div class="side">
           <select id="tA"></select>
@@ -186,6 +217,7 @@
         <span id="tMsg" class="msg"></span>
       </div>
       <div id="tResult"></div>
+      </div>
     </div>
   </section>
 
