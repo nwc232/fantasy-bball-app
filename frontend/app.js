@@ -77,6 +77,8 @@ const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== 
   set(); if (window.ResizeObserver) new ResizeObserver(set).observe(top); window.addEventListener("resize", set);
 })();
 
+const TREND_LABEL = { last30: "Last 30 days", last15: "Last 15 days", last7: "Last 7 days" };
+
 /* ---------- formatting ---------- */
 // One row of equal-width coloured cells, one per category: green = good, red = bad.
 function catStrip(v, cats, punts = S.punts) {
@@ -145,6 +147,9 @@ async function init() {
   });
   $("#split").addEventListener("change", () => { store.set("split", $("#split").value); refreshAll(); });
   $("#customLine").addEventListener("click", openCustomLine);
+  S.trendWin = store.get("trendWin", "last30");
+  $("#trendWin").value = S.trendWin;
+  $("#trendWin").addEventListener("change", (e) => { S.trendWin = e.target.value; store.set("trendWin", S.trendWin); renderRankings(); });
   ["#search", "#ownerFilter", "#minGp", "#showValues"].forEach((s) =>
     $(s).addEventListener("input", () => { S.show = 200; renderRankings(); }));
   S.pos = new Set();
@@ -263,7 +268,8 @@ async function loadRankings(force) {
   if (force === true) p.refresh = 1;
   try {
     S.rank = await api("/api/rankings?" + qs(p));
-    S.rankCompare = S.rank.compare_to || null;   // set only when punts or settings differ from the preset
+    S.rankCompare = S.rank.compare_to || null;
+    $("#trendWrap").classList.toggle("hidden", !(S.rank.trend_windows || []).length);   // set only when punts or settings differ from the preset
   } catch (e) { $("#source").textContent = e.message; return; }
   $("#source").textContent = `Data: ${S.rank.source}`;
   if (!S.leagueKey) S.rankLoaded = Date.now();
@@ -298,6 +304,9 @@ function rankColumns(cats, withOwner, withSlot) {
     { k: "rank", t: "#", f: (p) => p.rank },
     ...(S.rankCompare ? [{ k: "dz", t: "Change", f: (p) => p.rank_base != null ? p.rank_base - p.rank : 0, title: `Rank change vs ${S.rankCompare} with no punts` }] : []),
     { k: "name", t: "Player", l: true, f: (p) => p.name },
+    ...(S.rank && S.rank.trend_windows && S.rank.trend_windows.includes(S.trendWin) ? [{ k: "trend", t: "Trend",
+      f: (p) => { const t = p.trend && p.trend[S.trendWin]; return t ? t.season_rank - t.rank : null; },
+      title: `Rank over the ${TREND_LABEL[S.trendWin].toLowerCase()} vs the season. Sort: ▲ hot first, click again for ▼ cold first (buy-low candidates)` }] : []),
   ];
   if (withSlot) cols.push({ k: "slot", t: "Slot", l: true, f: (p) => p.slot === 13 ? "IR" : p.slot === 12 ? "BE" : "" });
   cols.push({ k: "g", t: "GP", f: (p) => p.g }, { k: "mpg", t: "MPG", f: (p) => p.mpg });
@@ -321,6 +330,20 @@ function playerRowHTML(p, cols, cats) {
         : p.fantasy_team === 0 ? ` <span class="tag ${p.status === "WAIVERS" ? "" : "acc"}">${p.status === "WAIVERS" ? "waivers" : "FA"}</span>`
         : `<span class="owner"> · ${esc(p.fantasy_team_name)}</span>`;
       return `<td class="l clickable" data-pid="${esc(p.id)}" title="Why is he ranked here?"><span class="name">${esc(p.name)}</span>${p.injury ? `<span class="inj">${esc(p.injury)}</span>` : ""}<br><span class="meta">${esc(p.team)} · ${esc(p.pos)}${p.no_stats ? " · no stats in this window" : ""}</span>${owner}</td>`;
+    }
+    if (c.k === "trend") {
+      const t = p.trend && p.trend[S.trendWin];
+      if (!t) return `<td class="trend meta" title="No games in this window">–</td>`;
+      const d = t.season_rank - t.rank;
+      // green = this category is helping him more than over the season, red = hurting him more
+      const why = t.why.map(([c, v]) => `<span class="${v > 0 ? "up" : "down"}">${LABEL[c]}${v > 0 ? "↑" : "↓"}</span>`);
+      if (Math.abs(t.mpg) >= 2) why.push(`<span class="meta">${t.mpg > 0 ? "+" : ""}${t.mpg.toFixed(1)} min</span>`);
+      const tip = `${TREND_LABEL[S.trendWin]} (${t.g} games): #${t.rank}, season #${t.season_rank}.` +
+        (t.why.length ? ` Biggest changes in value: ${t.why.map(([c, v]) => `${LABEL[c]} ${v > 0 ? "+" : ""}${v.toFixed(2)}`).join(", ")}.` : "") +
+        ` Minutes ${t.mpg >= 0 ? "+" : ""}${t.mpg.toFixed(1)} a game.`;
+      return `<td class="trend" title="${esc(tip)}"><span class="trend-rank">#${t.rank}</span> ${d === 0 ? '<span class="meta">–</span>'
+        : `<span class="${d > 0 ? "delta-up" : "delta-down"}">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</span>`}
+        ${why.length ? `<br><span class="why">${why.join(" · ")}</span>` : ""}</td>`;
     }
     if (c.k === "dz") {
       if (p.rank_base == null) return "<td></td>";
@@ -371,7 +394,8 @@ function renderRankings() {
   rows.sort((a, b) => {
     const x = col.f(a), y = col.f(b);
     if (typeof x === "string") return S.sort.dir * x.localeCompare(y);
-    return S.sort.dir * ((x ?? -1e9) - (y ?? -1e9));
+    if (x == null || y == null) return (x == null) - (y == null);     // missing values always last
+    return S.sort.dir * (x - y);
   });
   const shown = rows.slice(0, S.show);
   $("#rankTable").innerHTML = headerHTML(cols) + "<tbody>" + shown.map((p) =>

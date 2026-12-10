@@ -376,3 +376,8 @@ button.ptile:hover { box-shadow: 0 2px 8px rgba(0,0,0,.08); transform: translate
 .interest { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0; }
 .interest .fchip .up { color: rgb(var(--good)); font-weight: 700; }
 .interest .fchip .down { color: rgb(var(--bad)); font-weight: 700; }
+.grid td.trend { white-space: nowrap; line-height: 1.25; }
+.grid td.trend .why { font-size: 11px; }
+.grid td.trend .why .up { color: rgb(var(--good)); }
+.grid td.trend .why .down { color: rgb(var(--bad)); }
+.trend-rank { font-variant-numeric: tabular-nums; }

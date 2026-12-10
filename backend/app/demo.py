@@ -75,8 +75,35 @@ def demo_players() -> list[dict]:
             "injuryStatus": inj,
             "ownership": {"percentOwned": 0},
             "stats": [{"id": f"00{YEAR}", "seasonId": YEAR, "statSourceId": 0,
-                       "statSplitTypeId": 0, "stats": tot, "averageStats": avg}],
+                       "statSplitTypeId": 0, "stats": tot, "averageStats": avg}]
+                     + _recent_windows(avg, r.g, rng),
         }})
+    return out
+
+
+# The bundled file only has season totals, so the demo makes up recent form:
+# each player gets a hot/cold streak that is noisier the shorter the window.
+RECENT = {3: (14, 0.12), 2: (7, 0.18), 1: (3, 0.25)}     # split id -> (games, spread)
+
+
+def _recent_windows(avg: dict, g: int, rng) -> list[dict]:
+    out, form, shoot = [], 1.0, 1.0
+    vol = [STAT[k] for k in ["pts", "fg3m", "reb", "ast", "stl", "blk", "tov", "fga", "fta", "fg3a", "min"]]
+    for split, (games, sd) in RECENT.items():
+        form = max(0.4, form + rng.normal(0, sd))           # longer streaks carry into shorter ones
+        shoot = min(1.25, max(0.75, shoot + rng.normal(0, sd / 2)))
+        gw = int(min(g, games))
+        if gw <= 0:
+            continue
+        a = {k: v * form for k, v in avg.items() if k in vol}
+        a[STAT["fgm"]] = min(avg[STAT["fgm"]] * form * shoot, a[STAT["fga"]])
+        a[STAT["ftm"]] = min(avg[STAT["ftm"]] * form * shoot, a[STAT["fta"]])
+        a[STAT["fg3m"]] = min(avg[STAT["fg3m"]] * form * shoot, a[STAT["fg3a"]], a[STAT["fgm"]])
+        a[STAT["pts"]] = avg[STAT["pts"]] * form * shoot
+        t = {k: v * gw for k, v in a.items()}
+        t[STAT["gp"]] = float(gw)
+        out.append({"id": f"0{split}{YEAR}", "seasonId": YEAR, "statSourceId": 0,
+                    "statSplitTypeId": split, "stats": t, "averageStats": a})
     return out
 
 

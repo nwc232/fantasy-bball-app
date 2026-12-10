@@ -9,6 +9,7 @@ import logging
 import math
 import traceback
 
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -56,6 +57,9 @@ def _valid_session(token: str | None) -> bool:
     exp, _, sig = token.partition(".")
     good = hmac.new(_session_key(), exp.encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(sig, good) and exp.isdigit() and int(exp) > time.time()
+
+
+app.add_middleware(GZipMiddleware, minimum_size=2000)     # rankings JSON compresses ~10x
 
 
 @app.middleware("http")
@@ -244,13 +248,54 @@ def rankings(year: int = 0, split: str = "season", system: str = E.DEFAULT_SYSTE
     if changed:
         valued["rank_base"] = L.value_pool(df, base, cats, [], teams * roster)["rank"].reindex(valued.index)
     valued = valued.sort_values("value", ascending=False)
+    trend = _trends(frames, sy, cats, punts, teams * roster)
     if sched is None:
         sched = STORE.schedule(year)
     return {"source": source, "split": used, "available_splits": list(frames),
             "schedule": _schedule_block(parsed, sched),
             "cats": cats, "punts": punts, "system": sy.key, "spec": sy.spec(),
             "minus_one": sy.minus_one, "compare_to": base_label if changed else None,
-            "players": _player_json(valued, cats, team_names)}
+            "trend_windows": [w for w in TREND_WINDOWS if w in trend],
+            "players": _with_trend(_player_json(valued, cats, team_names), trend)}
+
+
+TREND_WINDOWS = ["last30", "last15", "last7"]
+
+
+def _trends(frames: dict, sy, cats, punts, size) -> dict:
+    """Rank in each recent window vs the season, under the same system and punts, plus
+    the categories (and minutes) that moved the most. {window: {player_id: info}}"""
+    if "season" not in frames or not len(frames["season"]):
+        return {}
+    season = L.value_pool(frames["season"], sy, cats, punts, size).set_index("id")
+    vcols = [f"v_{c}" for c in cats if c not in punts]
+    out = {}
+    for w in TREND_WINDOWS:
+        if w not in frames or not len(frames[w]):
+            continue
+        win = L.value_pool(frames[w], sy, cats, punts, size)
+        win = win[win["g"] > 0].set_index("id")
+        both = win.index.intersection(season.index)
+        dv = (win.loc[both, vcols] - season.loc[both, vcols]).fillna(0)
+        dmin = (win.loc[both, "mpg"] - season.loc[both, "mpg"]).fillna(0)
+        info = {}
+        for pid in both:
+            row = dv.loc[pid]
+            top = row.reindex(row.abs().sort_values(ascending=False).index)[:3]
+            info[pid] = {"rank": int(win.at[pid, "rank"]), "g": int(win.at[pid, "g"]),
+                         "season_rank": int(season.at[pid, "rank"]),
+                         "mpg": round(float(dmin.loc[pid]), 1),
+                         "why": [[k[2:], round(float(v), 2)] for k, v in top.items() if abs(v) >= 0.15]}
+        out[w] = info
+    return out
+
+
+def _with_trend(rows: list[dict], trend: dict) -> list[dict]:
+    for r in rows:
+        t = {w: trend[w][r["id"]] for w in trend if r["id"] in trend[w]}
+        if t:
+            r["trend"] = t
+    return rows
 
 
 class ImportBody(BaseModel):

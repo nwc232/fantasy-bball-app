@@ -117,7 +117,7 @@ def test_empty_stat_windows_are_not_created():
     from app.store import STORE
     key = STORE.demo_league()
     frames = STORE.leagues[key]["frames"]
-    assert set(frames) == {"season"}
+    assert "prev" not in frames and "season" in frames      # demo has season + made-up recent windows
     for f in frames.values():
         assert (f["g"] > 0).sum() > 100
     j = c.get(f"/api/league/{key}?split=prev").json()
@@ -206,3 +206,20 @@ def test_rank_change_is_vs_unpunted_preset():
     assert all(p["rank_base"] == base[p["id"]] for p in pf["players"] if "rank_base" in p)
     m1 = c.get("/api/rankings?split=prev&m1=0").json()          # changing a setting also counts
     assert m1["compare_to"] is not None
+
+
+def test_trend_ranks_by_window():
+    key = c.post("/api/league/demo").json()["key"]
+    r = c.get(f"/api/rankings?league={key}").json()
+    assert r["trend_windows"] == ["last30", "last15", "last7"]
+    season = {p["id"]: p["rank"] for p in r["players"]}
+    with_t = [p for p in r["players"] if "trend" in p]
+    assert len(with_t) > 100
+    for p in with_t[:50]:
+        for w, t in p["trend"].items():
+            assert t["season_rank"] == season[p["id"]] and t["rank"] >= 1 and t["g"] > 0
+            assert len(t["why"]) <= 3
+    # the same window ranks as switching the whole table to that window
+    l30 = {p["id"]: p["rank"] for p in c.get(f"/api/rankings?league={key}&split=last30").json()["players"]}
+    p = with_t[0]
+    assert p["trend"]["last30"]["rank"] == l30[p["id"]]
