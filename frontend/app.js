@@ -263,6 +263,7 @@ async function loadRankings(force) {
   if (force === true) p.refresh = 1;
   try {
     S.rank = await api("/api/rankings?" + qs(p));
+    S.rankCompare = S.rank.compare_to || null;   // set only when punts or settings differ from the preset
   } catch (e) { $("#source").textContent = e.message; return; }
   $("#source").textContent = `Data: ${S.rank.source}`;
   if (!S.leagueKey) S.rankLoaded = Date.now();
@@ -295,7 +296,7 @@ function rankColumns(cats, withOwner, withSlot) {
   const dur = S.rank ? !!S.rank.minus_one : $("#m1").checked;
   const cols = [
     { k: "rank", t: "#", f: (p) => p.rank },
-    { k: "dz", t: "vs Z", f: (p) => p.rank_z != null ? p.rank_z - p.rank : 0, title: "Rank change vs standard 9-cat Z" },
+    ...(S.rankCompare ? [{ k: "dz", t: "Change", f: (p) => p.rank_base != null ? p.rank_base - p.rank : 0, title: `Rank change vs ${S.rankCompare} with no punts` }] : []),
     { k: "name", t: "Player", l: true, f: (p) => p.name },
   ];
   if (withSlot) cols.push({ k: "slot", t: "Slot", l: true, f: (p) => p.slot === 13 ? "IR" : p.slot === 12 ? "BE" : "" });
@@ -322,9 +323,9 @@ function playerRowHTML(p, cols, cats) {
       return `<td class="l clickable" data-pid="${esc(p.id)}" title="Why is he ranked here?"><span class="name">${esc(p.name)}</span>${p.injury ? `<span class="inj">${esc(p.injury)}</span>` : ""}<br><span class="meta">${esc(p.team)} · ${esc(p.pos)}${p.no_stats ? " · no stats in this window" : ""}</span>${owner}</td>`;
     }
     if (c.k === "dz") {
-      if (p.rank_z == null) return "<td></td>";
-      const d = p.rank_z - p.rank;
-      return `<td title="Standard 9-cat rank: ${p.rank_z}">${d === 0 ? '<span class="meta">–</span>' : `<span class="${d > 0 ? "delta-up" : "delta-down"}">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</span>`}</td>`;
+      if (p.rank_base == null) return "<td></td>";
+      const d = p.rank_base - p.rank;
+      return `<td title="${esc(S.rankCompare)}, no punts: #${p.rank_base}">${d === 0 ? '<span class="meta">–</span>' : `<span class="${d > 0 ? "delta-up" : "delta-down"}">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</span>`}</td>`;
     }
     if (c.cat) {
       const punted = S.punts.has(c.cat) ? " punted" : "";

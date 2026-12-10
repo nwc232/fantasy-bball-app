@@ -195,3 +195,14 @@ def test_whatif_reranks_a_player_and_ranks_custom_lines():
     assert cu["before"] is None and abs(cu["after"]["rank"] - p["rank"]) <= 3
     bad = c.post("/api/whatif", json={"league": key, "stats": {**line, "fg3m": line["fgm"] + 1}})
     assert bad.status_code == 400
+
+
+def test_rank_change_is_vs_unpunted_preset():
+    plain = c.get("/api/rankings?split=prev").json()
+    assert plain["compare_to"] is None and all("rank_base" not in p for p in plain["players"])
+    pf = c.get("/api/rankings?split=prev&punt=ft").json()
+    assert pf["compare_to"] == "DURANT H2H (Josh Lloyd)"
+    base = {p["id"]: p["rank"] for p in plain["players"]}
+    assert all(p["rank_base"] == base[p["id"]] for p in pf["players"] if "rank_base" in p)
+    m1 = c.get("/api/rankings?split=prev&m1=0").json()          # changing a setting also counts
+    assert m1["compare_to"] is not None

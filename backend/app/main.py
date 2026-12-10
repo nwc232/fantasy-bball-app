@@ -177,8 +177,8 @@ def _player_json(df: pd.DataFrame, cats: list[str], team_names: dict | None = No
                          "ft": None if np.isnan(ft[i]) else round(float(ft[i]), 3),
                          "fga": round(float(d["fga"]), 1), "fta": round(float(d["fta"]), 1)},
                "v": {c: round(float(d[f"v_{c}"]), 2) for c in cats}}
-        if "rank_z" in d:
-            row["rank_z"] = int(d["rank_z"])
+        if "rank_base" in d and not pd.isna(d["rank_base"]):
+            row["rank_base"] = int(d["rank_base"])
         if team_names is not None:
             ft_id = int(d.get("fantasy_team", 0) or 0)
             row["fantasy_team"] = ft_id
@@ -236,16 +236,20 @@ def rankings(year: int = 0, split: str = "season", system: str = E.DEFAULT_SYSTE
     used, df = _pick_split(frames, split)
     punts = _punts(punt)
     valued = L.value_pool(df, sy, cats, punts, teams * roster)
-    use = [c for c in cats if c not in punts] or cats
-    valued["rank_z"] = E.score(df, "z", cats=use, pool_size=teams * roster)["value"] \
-        .rank(ascending=False, method="min").astype(int)
+    # rank movement is measured against the chosen system exactly as published, with
+    # no punts, so the default view has no arrows and a punt shows only its own effect
+    base = E.make_system(system)
+    base_label = base.label
+    changed = bool(punts) or sy.spec() != base.spec()
+    if changed:
+        valued["rank_base"] = L.value_pool(df, base, cats, [], teams * roster)["rank"].reindex(valued.index)
     valued = valued.sort_values("value", ascending=False)
     if sched is None:
         sched = STORE.schedule(year)
     return {"source": source, "split": used, "available_splits": list(frames),
             "schedule": _schedule_block(parsed, sched),
             "cats": cats, "punts": punts, "system": sy.key, "spec": sy.spec(),
-            "minus_one": sy.minus_one,
+            "minus_one": sy.minus_one, "compare_to": base_label if changed else None,
             "players": _player_json(valued, cats, team_names)}
 
 
